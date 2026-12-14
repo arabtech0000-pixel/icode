@@ -50,6 +50,18 @@ jobs:
         working-directory: ${{ env.APPDIR }}
         run: npm install --legacy-peer-deps
 
+      - name: Leave out the Google sign-in plugin when there is no google-services.json secret
+        working-directory: ${{ env.APPDIR }}
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            npm uninstall @capacitor-firebase/authentication --legacy-peer-deps
+            echo "Google sign-in plugin left out (no GOOGLE_SERVICES_JSON secret). Email sign-in still works."
+          else
+            echo "Keeping the Google sign-in plugin."
+          fi
+
       - name: Build web files (Gemini key comes from the GitHub secret)
         working-directory: ${{ env.APPDIR }}
         env:
@@ -107,4 +119,3 @@ jobs:
           name: iCode-android-apk
           path: ${{ env.APPDIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
-          
