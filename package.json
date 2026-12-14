@@ -4,6 +4,7 @@
   "private": true,
   "scripts": { "build": "node scripts/build-web.mjs" },
   "dependencies": {
+    "webpack":"lastest"
     "@capacitor/android": "^6.1.0",
     "@capacitor/core": "^6.1.0",
     "@capacitor/filesystem": "^6.0.0",
