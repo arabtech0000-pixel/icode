@@ -1,4 +1,4 @@
-name: Build Android app
+name: Build test apps
 
 on:
   push:
@@ -16,7 +16,6 @@ jobs:
 
       - name: Find the app folder
         run: |
-          ls -la
           if [ -f package.json ]; then
             echo "APPDIR=." >> "$GITHUB_ENV"
           elif [ -f icode-app/package.json ]; then
@@ -25,88 +24,86 @@ jobs:
             echo "::error::package.json was not found."
             exit 1
           fi
+          mkdir -p "$GITHUB_WORKSPACE/out"
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
 
+      - name: Accept Android SDK licences
+        run: |
+          SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1 || true)
+          if [ -n "$SDKM" ]; then yes | "$SDKM" --licenses > /dev/null 2>&1 || true; fi
+          mkdir -p ~/.android
+          cp "$APPDIR/debug.keystore" ~/.android/debug.keystore
+
+      # ===== TEST 1: an empty app made with Capacitor 6 (only says hello) =====
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Accept Android SDK licences
-        run: |
-          SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1 || true)
-          if [ -n "$SDKM" ]; then yes | "$SDKM" --licenses > /dev/null 2>&1 || true; fi
-
-      - name: Install packages
-        working-directory: ${{ env.APPDIR }}
-        run: npm install --legacy-peer-deps
-
-      - name: Build web files (Gemini key comes from the GitHub secret)
-        working-directory: ${{ env.APPDIR }}
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-        run: node build-web.mjs
-
-      - name: Use the fixed debug signing key
-        working-directory: ${{ env.APPDIR }}
-        run: |
-          mkdir -p ~/.android
-          cp debug.keystore ~/.android/debug.keystore
-
-      # ---------- APK 1: with app icon and file saving ----------
-      - name: Add the Android project
-        working-directory: ${{ env.APPDIR }}
-        run: npx cap add android
-
-      - name: Make app icons
+      - name: Build 1 - hello app, Capacitor 6
         continue-on-error: true
-        working-directory: ${{ env.APPDIR }}
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/assets@3
-          mkdir -p assets
-          cp icon-only.png icon-foreground.png icon-background.png assets/
-          npx capacitor-assets generate --android
-
-      - name: Sync Capacitor
-        working-directory: ${{ env.APPDIR }}
-        run: npx cap sync android
-
-      - name: Build APK 1
-        working-directory: ${{ env.APPDIR }}/android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
-
-      - name: Upload APK 1
-        uses: actions/upload-artifact@v4
-        with:
-          name: iCode-android-apk
-          path: ${{ env.APPDIR }}/android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 30
-
-      # ---------- APK 2 (SAFE): no extra plugins, default icon ----------
-      - name: Build the safe APK
-        continue-on-error: true
-        working-directory: ${{ env.APPDIR }}
-        run: |
-          rm -rf android
-          npm uninstall @capacitor/filesystem @capacitor/share --legacy-peer-deps
+          mkdir hello6 && cd hello6
+          npm init -y > /dev/null
+          npm install --legacy-peer-deps @capacitor/core@6 @capacitor/android@6 @capacitor/cli@6
+          printf '{"appId":"com.icode.hello6","appName":"Hello6","webDir":"www"}' > capacitor.config.json
+          mkdir www
+          printf '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:sans-serif;padding:40px;font-size:22px"><h1>Hello 1</h1><p>If you can read this, the Android app shell works (Capacitor 6).</p></body>' > www/index.html
           npx cap add android
           npx cap sync android
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
-          mkdir -p ../safe-out
-          cp app/build/outputs/apk/debug/app-debug.apk ../safe-out/app-safe-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/out/1-hello-capacitor6.apk"
 
-      - name: Upload the safe APK
+      # ===== TEST 3: the real iCode page inside the plain Capacitor 6 shell =====
+      - name: Build 3 - iCode app, Capacitor 6, no extra plugins
+        continue-on-error: true
+        working-directory: ${{ env.APPDIR }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: |
+          npm install --legacy-peer-deps
+          npm uninstall @capacitor/filesystem @capacitor/share --legacy-peer-deps
+          node build-web.mjs
+          rm -rf android
+          npx cap add android
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/out/3-icode-app.apk"
+
+      # ===== TEST 2: an empty app made with Capacitor 7 (newer, for the newest Android) =====
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Build 2 - hello app, Capacitor 7
+        continue-on-error: true
+        run: |
+          mkdir hello7 && cd hello7
+          npm init -y > /dev/null
+          npm install --legacy-peer-deps @capacitor/core@7 @capacitor/android@7 @capacitor/cli@7
+          printf '{"appId":"com.icode.hello7","appName":"Hello7","webDir":"www"}' > capacitor.config.json
+          mkdir www
+          printf '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:sans-serif;padding:40px;font-size:22px"><h1>Hello 2</h1><p>If you can read this, the Android app shell works (Capacitor 7).</p></body>' > www/index.html
+          npx cap add android
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/out/2-hello-capacitor7.apk"
+
+      - name: Upload the test apps
         uses: actions/upload-artifact@v4
         with:
-          name: iCode-android-SAFE-apk
-          path: ${{ env.APPDIR }}/safe-out/app-safe-debug.apk
+          name: iCode-test-apks
+          path: out/*.apk
           retention-days: 30
-          if-no-files-found: warn
+          
