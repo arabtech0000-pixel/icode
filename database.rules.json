@@ -1,0 +1,22 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        "chats":  { ".validate": "newData.isString() && newData.val().length < 4000000" },
+        "lib":    { ".validate": "newData.isString() && newData.val().length < 8000000" },
+        "brain":  { ".validate": "newData.isString() && newData.val().length < 200000" },
+        "projs":  { ".validate": "newData.isString() && newData.val().length < 500000" },
+        "set":    { ".validate": "newData.isString() && newData.val().length < 20000" },
+        "activeP":{ ".validate": "newData.isString() && newData.val().length < 100" },
+        "usedSc": { ".validate": "newData.isString() && newData.val().length < 100000" },
+        "plan":   { ".validate": "newData.isString() && (newData.val() === 'free' || newData.val() === 'premium')" },
+        "terms":  { ".validate": "newData.isString() && newData.val().length < 40" },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}
