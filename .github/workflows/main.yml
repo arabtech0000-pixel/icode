@@ -22,7 +22,7 @@ jobs:
           elif [ -f icode-app/package.json ]; then
             echo "APPDIR=icode-app" >> "$GITHUB_ENV"
           else
-            echo "::error::package.json was not found. Upload the contents of the icode-app folder (not the zip file) to the repository."
+            echo "::error::package.json was not found."
             exit 1
           fi
 
@@ -35,32 +35,14 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Accept Android SDK licences (the runner already has the Android SDK)
+      - name: Accept Android SDK licences
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
           SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1 || true)
-          if [ -n "$SDKM" ]; then
-            yes | "$SDKM" --licenses > /dev/null 2>&1 || true
-            echo "Licences accepted with $SDKM"
-          else
-            echo "::warning::sdkmanager not found; Gradle will try to continue."
-          fi
+          if [ -n "$SDKM" ]; then yes | "$SDKM" --licenses > /dev/null 2>&1 || true; fi
 
       - name: Install packages
         working-directory: ${{ env.APPDIR }}
         run: npm install --legacy-peer-deps
-
-      - name: Leave out the Google sign-in plugin when there is no google-services.json secret
-        working-directory: ${{ env.APPDIR }}
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
-            npm uninstall @capacitor-firebase/authentication --legacy-peer-deps
-            echo "Google sign-in plugin left out (no GOOGLE_SERVICES_JSON secret). Email sign-in still works."
-          else
-            echo "Keeping the Google sign-in plugin."
-          fi
 
       - name: Build web files (Gemini key comes from the GitHub secret)
         working-directory: ${{ env.APPDIR }}
@@ -69,6 +51,13 @@ jobs:
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
         run: node build-web.mjs
 
+      - name: Use the fixed debug signing key
+        working-directory: ${{ env.APPDIR }}
+        run: |
+          mkdir -p ~/.android
+          cp debug.keystore ~/.android/debug.keystore
+
+      # ---------- APK 1: with app icon and file saving ----------
       - name: Add the Android project
         working-directory: ${{ env.APPDIR }}
         run: npx cap add android
@@ -77,45 +66,47 @@ jobs:
         continue-on-error: true
         working-directory: ${{ env.APPDIR }}
         run: |
+          npm install --no-save --legacy-peer-deps @capacitor/assets@3
           mkdir -p assets
           cp icon-only.png icon-foreground.png icon-background.png assets/
           npx capacitor-assets generate --android
-
-      - name: Add Firebase Android file (needed for Google sign-in)
-        working-directory: ${{ env.APPDIR }}
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
-            echo "google-services.json added"
-          else
-            echo "::notice::GOOGLE_SERVICES_JSON secret not set. Email sign-in works; Google sign-in will not."
-          fi
-
-      - name: Use the fixed debug signing key
-        working-directory: ${{ env.APPDIR }}
-        run: |
-          mkdir -p ~/.android
-          cp debug.keystore ~/.android/debug.keystore
-          SHA1=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android | grep "SHA1:" | head -1 | sed 's/^ *//')
-          echo "Add this to your Firebase Android app: $SHA1"
-          echo "### Firebase fingerprint" >> "$GITHUB_STEP_SUMMARY"
-          echo "$SHA1" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Sync Capacitor
         working-directory: ${{ env.APPDIR }}
         run: npx cap sync android
 
-      - name: Build the APK
+      - name: Build APK 1
         working-directory: ${{ env.APPDIR }}/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Upload the APK
+      - name: Upload APK 1
         uses: actions/upload-artifact@v4
         with:
           name: iCode-android-apk
           path: ${{ env.APPDIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      # ---------- APK 2 (SAFE): no extra plugins, default icon ----------
+      - name: Build the safe APK
+        continue-on-error: true
+        working-directory: ${{ env.APPDIR }}
+        run: |
+          rm -rf android
+          npm uninstall @capacitor/filesystem @capacitor/share --legacy-peer-deps
+          npx cap add android
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          mkdir -p ../safe-out
+          cp app/build/outputs/apk/debug/app-debug.apk ../safe-out/app-safe-debug.apk
+
+      - name: Upload the safe APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: iCode-android-SAFE-apk
+          path: ${{ env.APPDIR }}/safe-out/app-safe-debug.apk
+          retention-days: 30
+          if-no-files-found: warn
