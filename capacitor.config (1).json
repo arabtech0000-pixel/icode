@@ -1,0 +1,6 @@
+{
+  "appId": "com.icode.app",
+  "appName": "iCode",
+  "webDir": "www",
+  "server": { "androidScheme": "https" }
+}
