@@ -55,7 +55,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-        run: node scripts/build-web.mjs
+        run: node build-web.mjs
 
       - name: Add the Android project
         working-directory: ${{ env.APPDIR }}
@@ -64,7 +64,10 @@ jobs:
       - name: Make app icons
         continue-on-error: true
         working-directory: ${{ env.APPDIR }}
-        run: npx capacitor-assets generate --android
+        run: |
+          mkdir -p assets
+          cp icon-only.png icon-foreground.png icon-background.png assets/
+          npx capacitor-assets generate --android
 
       - name: Add Firebase Android file (needed for Google sign-in)
         working-directory: ${{ env.APPDIR }}
@@ -82,7 +85,7 @@ jobs:
         working-directory: ${{ env.APPDIR }}
         run: |
           mkdir -p ~/.android
-          cp android-signing/debug.keystore ~/.android/debug.keystore
+          cp debug.keystore ~/.android/debug.keystore
           SHA1=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android | grep "SHA1:" | head -1 | sed 's/^ *//')
           echo "Add this to your Firebase Android app: $SHA1"
           echo "### Firebase fingerprint" >> "$GITHUB_STEP_SUMMARY"
@@ -104,3 +107,4 @@ jobs:
           name: iCode-android-apk
           path: ${{ env.APPDIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+          
