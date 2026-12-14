@@ -36,7 +36,6 @@ jobs:
           java-version: 17
 
       - uses: android-actions/setup-android@v3
-
       - name: Install packages
         working-directory: ${{ env.APPDIR }}
         run: npm install --legacy-peer-deps
