@@ -1,0 +1,97 @@
+name: Build Android app
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the app folder
+        run: |
+          ls -la
+          if [ -f package.json ]; then
+            echo "APPDIR=." >> "$GITHUB_ENV"
+          elif [ -f icode-app/package.json ]; then
+            echo "APPDIR=icode-app" >> "$GITHUB_ENV"
+          else
+            echo "::error::package.json was not found. Upload the contents of the icode-app folder (not the zip file) to the repository."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install packages
+        working-directory: ${{ env.APPDIR }}
+        run: npm install --legacy-peer-deps
+
+      - name: Build web files (Gemini key comes from the GitHub secret)
+        working-directory: ${{ env.APPDIR }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: node scripts/build-web.mjs
+
+      - name: Add the Android project
+        working-directory: ${{ env.APPDIR }}
+        run: npx cap add android
+
+      - name: Make app icons
+        continue-on-error: true
+        working-directory: ${{ env.APPDIR }}
+        run: npx capacitor-assets generate --android
+
+      - name: Add Firebase Android file (needed for Google sign-in)
+        working-directory: ${{ env.APPDIR }}
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "google-services.json added"
+          else
+            echo "::notice::GOOGLE_SERVICES_JSON secret not set. Email sign-in works; Google sign-in will not."
+          fi
+
+      - name: Use the fixed debug signing key
+        working-directory: ${{ env.APPDIR }}
+        run: |
+          mkdir -p ~/.android
+          cp android-signing/debug.keystore ~/.android/debug.keystore
+          SHA1=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android | grep "SHA1:" | head -1 | sed 's/^ *//')
+          echo "Add this to your Firebase Android app: $SHA1"
+          echo "### Firebase fingerprint" >> "$GITHUB_STEP_SUMMARY"
+          echo "$SHA1" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sync Capacitor
+        working-directory: ${{ env.APPDIR }}
+        run: npx cap sync android
+
+      - name: Build the APK
+        working-directory: ${{ env.APPDIR }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: iCode-android-apk
+          path: ${{ env.APPDIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
