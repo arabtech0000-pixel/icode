@@ -1,4 +1,4 @@
-name: Build test apps
+name: Find the crash
 
 on:
   push:
@@ -24,86 +24,82 @@ jobs:
             echo "::error::package.json was not found."
             exit 1
           fi
-          mkdir -p "$GITHUB_WORKSPACE/out"
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: Accept Android SDK licences
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Accept Android SDK licences and set the signing key
         run: |
           SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1 || true)
           if [ -n "$SDKM" ]; then yes | "$SDKM" --licenses > /dev/null 2>&1 || true; fi
           mkdir -p ~/.android
           cp "$APPDIR/debug.keystore" ~/.android/debug.keystore
 
-      # ===== TEST 1: an empty app made with Capacitor 6 (only says hello) =====
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Build 1 - hello app, Capacitor 6
-        continue-on-error: true
-        run: |
-          mkdir hello6 && cd hello6
-          npm init -y > /dev/null
-          npm install --legacy-peer-deps @capacitor/core@6 @capacitor/android@6 @capacitor/cli@6
-          printf '{"appId":"com.icode.hello6","appName":"Hello6","webDir":"www"}' > capacitor.config.json
-          mkdir www
-          printf '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:sans-serif;padding:40px;font-size:22px"><h1>Hello 1</h1><p>If you can read this, the Android app shell works (Capacitor 6).</p></body>' > www/index.html
-          npx cap add android
-          npx cap sync android
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/out/1-hello-capacitor6.apk"
-
-      # ===== TEST 3: the real iCode page inside the plain Capacitor 6 shell =====
-      - name: Build 3 - iCode app, Capacitor 6, no extra plugins
-        continue-on-error: true
+      - name: Build the real iCode web files
         working-directory: ${{ env.APPDIR }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-        run: |
-          npm install --legacy-peer-deps
-          npm uninstall @capacitor/filesystem @capacitor/share --legacy-peer-deps
-          node build-web.mjs
-          rm -rf android
-          npx cap add android
-          npx cap sync android
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/out/3-icode-app.apk"
+        run: node build-web.mjs
 
-      # ===== TEST 2: an empty app made with Capacitor 7 (newer, for the newest Android) =====
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Build 2 - hello app, Capacitor 7
-        continue-on-error: true
+      - name: Build the test apps
         run: |
-          mkdir hello7 && cd hello7
+          REAL="$GITHUB_WORKSPACE/$APPDIR/www"
+          mkdir -p "$GITHUB_WORKSPACE/out" proj
+          cd proj
           npm init -y > /dev/null
-          npm install --legacy-peer-deps @capacitor/core@7 @capacitor/android@7 @capacitor/cli@7
-          printf '{"appId":"com.icode.hello7","appName":"Hello7","webDir":"www"}' > capacitor.config.json
+          npm install --legacy-peer-deps @capacitor/core@6 @capacitor/android@6 @capacitor/cli@6
+          printf '{"appId":"com.icode.app","appName":"iCode","webDir":"www","server":{"androidScheme":"https"}}' > capacitor.config.json
           mkdir www
-          printf '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:sans-serif;padding:40px;font-size:22px"><h1>Hello 2</h1><p>If you can read this, the Android app shell works (Capacitor 7).</p></body>' > www/index.html
+          echo hello > www/index.html
           npx cap add android
-          npx cap sync android
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/out/2-hello-capacitor7.apk"
+
+          cat > mkvar.mjs <<'JS'
+          import fs from 'node:fs';
+          const src = fs.readFileSync(process.argv[2], 'utf8');
+          const out = (n, h) => { fs.mkdirSync('variants/' + n, { recursive: true }); fs.writeFileSync('variants/' + n + '/index.html', h); };
+          out('v1-nofirebase', src.replace(/<script src="https:\/\/www\.gstatic\.com[^>]*><\/script>\n?/g, ''));
+          out('v2-nojs', src.replace(/<script[\s\S]*?<\/script>/g, ''));
+          out('v3-noanim', src.replace('</head>', '<style>*{animation:none!important;transition:none!important}</style></head>'));
+          out('v4-nospeech', src.replace('<head>', '<head><script>try{Object.defineProperty(window,"speechSynthesis",{get:()=>undefined});window.SpeechSynthesisUtterance=undefined}catch(e){}</script>'));
+          JS
+          node mkvar.mjs "$REAL/index.html"
+
+          mkdir -p variants/v0
+          printf '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:sans-serif;padding:40px;font-size:22px"><h1>v0 hello</h1><p>Shell with the iCode app ID works.</p></body>' > variants/v0/index.html
+          for v in v1-nofirebase v2-nojs v3-noanim v4-nospeech; do
+            mkdir -p variants/$v/icons
+            cp "$REAL/manifest.webmanifest" "$REAL/sw.js" variants/$v/
+            cp "$REAL"/icons/* variants/$v/icons/
+          done
+
+          build() {
+            name=$1; id=$2; dir=$3; label=${name%%-*}
+            rm -rf www && mkdir www && cp -r "$dir"/* www/
+            npx cap copy android
+            sed -i "s/applicationId \".*\"/applicationId \"$id\"/" android/app/build.gradle
+            sed -i "s#<string name=\"app_name\">.*</string>#<string name=\"app_name\">$label</string>#" android/app/src/main/res/values/strings.xml
+            ( cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon --stacktrace ) \
+              && cp android/app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/out/$name.apk" \
+              || echo "build $name failed"
+          }
+
+          build v0-hello-icode-id com.icode.app variants/v0
+          build v1-nofirebase com.icode.v1 variants/v1-nofirebase
+          build v2-nojs com.icode.v2 variants/v2-nojs
+          build v3-noanim com.icode.v3 variants/v3-noanim
+          build v4-nospeech com.icode.v4 variants/v4-nospeech
+          ls -la "$GITHUB_WORKSPACE/out"
 
       - name: Upload the test apps
         uses: actions/upload-artifact@v4
         with:
-          name: iCode-test-apks
+          name: iCode-variant-apks
           path: out/*.apk
           retention-days: 30
-          
