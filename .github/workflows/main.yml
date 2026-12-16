@@ -41,7 +41,7 @@ jobs:
           mkdir -p ~/.android
           cp "$APPDIR/debug.keystore" ~/.android/debug.keystore
 
-      - name: Build the real iCode web files (Gemini key comes from the GitHub secret)
+      - name: Build the iCode web files (Gemini key comes from the GitHub secret)
         working-directory: ${{ env.APPDIR }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -55,24 +55,19 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/out" proj
           cd proj
           npm init -y > /dev/null
-          npm install --legacy-peer-deps @capacitor/core@6 @capacitor/android@6 @capacitor/cli@6
+          npm install --legacy-peer-deps @capacitor/core@6 @capacitor/android@6 @capacitor/cli@6 @capacitor/filesystem@6 @capacitor/share@6 @capacitor/assets@3
           printf '{"appId":"com.icode.study","appName":"iCode","webDir":"www","server":{"androidScheme":"https"}}' > capacitor.config.json
           mkdir www
           echo hello > www/index.html
           npx cap add android
 
-          # a calmer copy of the page: animations and speech switched off
-          mkdir -p calm/icons
-          cp -r "$REAL"/* calm/
-          node -e "
-          const fs=require('fs');let h=fs.readFileSync('calm/index.html','utf8');
-          h=h.replace('</head>','<style>*{animation:none!important;transition:none!important}</style></head>');
-          h=h.replace('<head>','<head><script>try{Object.defineProperty(window,\"speechSynthesis\",{get:()=>undefined});window.SpeechSynthesisUtterance=undefined}catch(e){}</script>');
-          fs.writeFileSync('calm/index.html',h);"
+          mkdir -p assets
+          cp "$SRC"/icon-only.png "$SRC"/icon-foreground.png "$SRC"/icon-background.png assets/ || true
+          npx capacitor-assets generate --android || echo "icons skipped"
 
           build() {
-            name=$1; id=$2; label=$3; dir=$4
-            rm -rf www && mkdir www && cp -r "$dir"/* www/
+            name=$1; id=$2; label=$3
+            rm -rf www && mkdir www && cp -r "$REAL"/* www/
             npx cap sync android
             sed -i "s/applicationId \".*\"/applicationId \"$id\"/" android/app/build.gradle
             sed -i "s#<string name=\"app_name\">.*</string>#<string name=\"app_name\">$label</string>#" android/app/src/main/res/values/strings.xml
@@ -81,16 +76,12 @@ jobs:
               || echo "build $name failed"
           }
 
-          build 2-iCode-plain com.icode.plain "iCode plain" "$REAL"
-          build 3-iCode-old-id com.icode.app "iCode old id" "$REAL"
-          build 4-iCode-calm com.icode.calm "iCode calm" calm
+          # app 1: the app that already opens (icon, saving and sharing documents)
+          build 1-iCode-final com.icode.study "iCode"
 
-          # the final app: icon, plus saving and sharing of documents
-          npm install --legacy-peer-deps @capacitor/filesystem@6 @capacitor/share@6 @capacitor/assets@3 || true
-          mkdir -p assets
-          cp "$SRC"/icon-only.png "$SRC"/icon-foreground.png "$SRC"/icon-background.png assets/ || true
-          npx capacitor-assets generate --android || echo "icons skipped"
-          build 1-iCode-final com.icode.study "iCode" "$REAL"
+          # app 2: the same plus the phone's own voice typing
+          npm install --legacy-peer-deps @capacitor-community/speech-recognition@6 || echo "voice plugin not installed"
+          build 2-iCode-voice com.icode.voice "iCode voice"
           ls -la "$GITHUB_WORKSPACE/out"
 
       - name: Upload the apps
